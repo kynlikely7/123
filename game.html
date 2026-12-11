@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>구구단 60초 챌린지</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+  * { box-sizing: border-box; }
+  body { font-family: system-ui, sans-serif; margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center;
+         background: linear-gradient(135deg, #c9d6ff, #f6d5f7); color: #2b2d5b; }
+  .card { width: 92%; max-width: 420px; background: rgba(255,255,255,.75); border-radius: 20px; padding: 24px; text-align: center;
+          box-shadow: 0 8px 24px rgba(0,0,0,.12); }
+  .hide { display: none; }
+  h1 { margin: 0 0 8px; font-size: 26px; }
+  input { width: 100%; font-size: 18px; padding: 12px; border: 2px solid #b9b6f0; border-radius: 12px; margin: 12px 0; text-align: center; }
+  button { font-size: 20px; border: none; border-radius: 14px; cursor: pointer; color: #fff; }
+  .big { width: 100%; padding: 14px; background: #6c63ff; font-weight: bold; }
+  .top { display: flex; justify-content: space-between; font-size: 18px; }
+  .bar { height: 10px; background: #e3e1fb; border-radius: 5px; margin: 10px 0 20px; overflow: hidden; }
+  #fill { height: 100%; width: 100%; background: #6c63ff; }
+  #question { font-size: 44px; font-weight: bold; margin: 10px 0 20px; }
+  #choices { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  #choices button { padding: 20px 0; font-size: 26px; font-weight: bold; background: #4aa3ff; }
+  #choices button:nth-child(2) { background: #ff8fab; }
+  #choices button:nth-child(3) { background: #ffb347; }
+  #choices button:nth-child(4) { background: #3cc9a7; }
+  #choices button.right { background: #1f9d55 !important; }
+  #choices button.wrong { background: #c0392b !important; }
+  #feedback { height: 28px; margin-top: 14px; font-size: 18px; font-weight: bold; }
+  #finalScore { font-size: 64px; font-weight: bold; color: #6c63ff; }
+  ol { text-align: left; font-size: 17px; line-height: 1.8; }
+</style>
+</head>
+<body>
+<div class="card">
+
+  <div id="start">
+    <h1>구구단 60초 챌린지</h1>
+    <p>60초 동안 최대한 많이 맞혀 보세요!<br>3번 연속 정답부터는 2점씩!</p>
+    <input id="nick" placeholder="별명 (10자 이내)" maxlength="10">
+    <button class="big" onclick="startGame()">시작하기</button>
+  </div>
+
+  <div id="play" class="hide">
+    <div class="top"><span>남은 시간 <b id="time">60</b>초</span><span>점수 <b id="score">0</b></span></div>
+    <div class="bar"><div id="fill"></div></div>
+    <div id="question"></div>
+    <div id="choices"></div>
+    <div id="feedback"></div>
+  </div>
+
+  <div id="end" class="hide">
+    <h1>끝!</h1>
+    <p><b id="finalNick"></b> 님의 점수</p>
+    <div id="finalScore">0</div>
+    <p id="detail"></p>
+    <div id="rankBox" class="hide">
+      <h3>순위 TOP 10</h3>
+      <ol id="rank"></ol>
+    </div>
+    <button class="big" onclick="location.reload()">다시 하기</button>
+  </div>
+
+</div>
+
+<script>
+// 순위표를 쓰려면 이 두 줄만 내 값으로 바꾸기 (안 바꿔도 게임은 작동해요)
+const SUPABASE_URL = 'https://YOUR-PROJECT.supabase.co';
+const SUPABASE_KEY = 'sb_publishable_YOUR-KEY';
+
+const useDb = !SUPABASE_URL.includes('YOUR-PROJECT');
+const db = useDb ? supabase.createClient(SUPABASE_URL, SUPABASE_KEY) : null;
+
+const $ = (id) => document.getElementById(id);
+const rand = (min, max) => Math.floor(Math.random() * (max - min + 1)) + min;
+
+let nick = '', score = 0, correct = 0, wrong = 0, streak = 0;
+let answer = 0, endAt = 0, timer = null, locked = false, ended = false;
+
+function show(id) {
+  ['start', 'play', 'end'].forEach(s => $(s).classList.toggle('hide', s !== id));
+}
+
+function startGame() {
+  nick = $('nick').value.trim() || '익명';
+  show('play');
+  endAt = Date.now() + 60000;
+  timer = setInterval(tick, 100);
+  nextQuestion();
+}
+
+function tick() {
+  const left = Math.max(0, endAt - Date.now());
+  $('time').textContent = Math.ceil(left / 1000);
+  $('fill').style.width = (left / 600) + '%';
+  if (left <= 0) finish();
+}
+
+function nextQuestion() {
+  if (ended) return;
+  locked = false;
+  $('feedback').textContent = '';
+  const a = rand(2, 9), b = rand(1, 9);
+  answer = a * b;
+  $('question').textContent = a + ' × ' + b + ' = ?';
+
+  const set = new Set([answer]);
+  while (set.size < 4) {
+    const candidates = [answer + rand(1, 9), answer - rand(1, 9), a * rand(1, 9), b * rand(2, 9)];
+    const c = candidates[rand(0, 3)];
+    if (c > 0) set.add(c);
+  }
+  const options = [...set].sort(() => Math.random() - 0.5);
+
+  $('choices').innerHTML = '';
+  options.forEach(value => {
+    const btn = document.createElement('button');
+    btn.textContent = value;
+    btn.dataset.value = value;
+    btn.onclick = () => choose(btn, value);
+    $('choices').appendChild(btn);
+  });
+}
+
+function choose(btn, value) {
+  if (locked || ended) return;
+  locked = true;
+  if (value === answer) {
+    streak++;
+    correct++;
+    const gain = streak >= 3 ? 2 : 1;
+    score += gain;
+    btn.classList.add('right');
+    $('feedback').textContent = gain === 2 ? '정답! 연속 보너스 +2' : '정답! +1';
+  } else {
+    streak = 0;
+    wrong++;
+    btn.classList.add('wrong');
+    [...$('choices').children].forEach(b => { if (Number(b.dataset.value) === answer) b.classList.add('right'); });
+    $('feedback').textContent = '아쉬워요! 정답은 ' + answer;
+  }
+  $('score').textContent = score;
+  setTimeout(nextQuestion, value === answer ? 350 : 900);
+}
+
+async function finish() {
+  if (ended) return;
+  ended = true;
+  clearInterval(timer);
+  show('end');
+  $('finalNick').textContent = nick;
+  $('finalScore').textContent = score;
+  $('detail').textContent = '정답 ' + correct + '개 · 오답 ' + wrong + '개';
+
+  if (!useDb) return;
+  $('rankBox').classList.remove('hide');
+  $('rank').innerHTML = '<li>불러오는 중...</li>';
+
+  const ins = await db.from('scores').insert({ nickname: nick, score: score });
+  const { data, error } = await db.from('scores').select('nickname, score')
+    .order('score', { ascending: false }).order('created_at').limit(10);
+
+  $('rank').innerHTML = '';
+  if (ins.error || error) {
+    $('rank').innerHTML = '<li>순위를 불러오지 못했어요.</li>';
+    return;
+  }
+  data.forEach(row => {
+    const li = document.createElement('li');
+    li.textContent = row.nickname + ' : ' + row.score + '점';
+    $('rank').appendChild(li);
+  });
+}
+</script>
+</body>
+</html>
